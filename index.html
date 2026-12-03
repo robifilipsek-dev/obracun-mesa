@@ -113,6 +113,15 @@ td.mono { font-size: 14px; }
 .input::placeholder { color: rgb(var(--c-faint)); }
 @media (min-width: 640px) { .input { font-size: 0.9rem; } }
 .input:focus { border-color: rgb(var(--c-ink) / .45); box-shadow: 0 0 0 4px rgb(var(--c-ink) / .07); }
+/* Datum: prepreči odrez zadnje številke v ozkem mrežnem stolpcu; native date omogoča tipkanje in koledar. */
+input[type="date"].input{
+  display:block; min-width:0; max-width:100%; width:100%;
+  padding-left:.5rem; padding-right:.35rem;
+  font-variant-numeric:tabular-nums;
+}
+@media (max-width:380px){
+  input[type="date"].input{font-size:14px; padding-left:.35rem; padding-right:.2rem;}
+}
 select.input {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none' stroke='%238a8a93' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right .9rem center; padding-right: 2.25rem;
@@ -316,7 +325,7 @@ tbody tr:hover{ background: rgb(var(--c-sub)); }
     <div class="lg:col-span-6 card p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
         <h2 class="text-base font-semibold text-ink">Shranjeni računi</h2>
-        <button onclick="izvoziVseRacuneTxt()" class="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-chip hover:bg-chip2 text-ink2 border border-line2 flex items-center gap-1.5"><span data-ui-icon="export" data-icon-class="w-3.5 h-3.5"></span><span>Izvozi TXT</span></button>
+        <button onclick="odpriIzvozTxt()" class="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-chip hover:bg-chip2 text-ink2 border border-line2 flex items-center gap-1.5"><span data-ui-icon="export" data-icon-class="w-3.5 h-3.5"></span><span>Izvozi TXT</span></button>
       </div>
 
       <div class="grid grid-cols-2 gap-2">
@@ -455,6 +464,26 @@ tbody tr:hover{ background: rgb(var(--c-sub)); }
     <div id="viriCeneGovedine" class="text-[11px] space-y-0.5"></div>
     <p class="text-[11px] text-faint">Okvirne cene, namenjene primerjavi z lastnim cenikom. Ocene AI lahko vsebujejo napake.</p>
     <div class="text-right"><button onclick="zapriCeneGovedine()" class="px-4 py-1.5 text-xs font-semibold rounded-lg bg-chip hover:bg-chip2 flex items-center gap-1.5"><span data-ui-icon="close" data-icon-class="w-3.5 h-3.5"></span><span>Zapri</span></button></div>
+  </div>
+</div>
+
+
+<!-- MODAL: Izvoz računov po datumu -->
+<div id="modalIzvozTxt" class="fixed inset-0 bg-black/50 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
+  <div class="card modal-in max-w-sm w-full p-5 space-y-4">
+    <div class="flex justify-between items-center border-b border-line pb-2">
+      <h3 class="text-base font-semibold">Izvoz računov – TXT</h3>
+      <button onclick="zapriIzvozTxt()" class="text-mute hover:text-ink p-1" aria-label="Zapri"><span data-ui-icon="close" data-icon-class="w-4 h-4"></span></button>
+    </div>
+    <div>
+      <label class="label" for="izvozDatum">Izberi datum računov</label>
+      <select id="izvozDatum" class="input"></select>
+      <p class="text-[11px] text-faint mt-2">Izvoženi bodo vsi shranjeni računi z izbranim datumom.</p>
+    </div>
+    <div class="flex justify-end gap-2">
+      <button onclick="zapriIzvozTxt()" class="px-3 py-2 text-xs font-semibold rounded-lg bg-chip hover:bg-chip2 text-ink2">Prekliči</button>
+      <button onclick="izvoziVseRacuneTxt()" class="px-4 py-2 text-xs font-semibold rounded-lg bg-accent hover:bg-accent2 text-white flex items-center gap-1.5"><span data-ui-icon="export" data-icon-class="w-3.5 h-3.5"></span><span>Izvozi TXT</span></button>
+    </div>
   </div>
 </div>
 
@@ -1462,16 +1491,13 @@ function importPodatki(e){
 }
 
 function oblikujRacunVTxt(r){
-  const eur = n => Number(n).toFixed(2).replace('.', ',');
-  let txt = `Stranka: ${r.priimek}\n`;
-  txt += `Datum: ${urediPrikazDatuma(r.datum)}\n`;
-  if(r.opombe) txt += `Opombe: ${r.opombe}\n`;
-  txt += `\n`;
-  r.postavke.forEach(p => {
-    txt += `${p.kos}: ${eur(p.teza)} kg x ${eur(p.cenaNaKg)} €/kg = ${eur(p.skupnaCena)} €\n`;
+  const eur = n => Number(n || 0).toFixed(2).replace('.', ',');
+  let txt = `Stranka: ${r.priimek || ''}\\n`;
+  txt += `Skupaj za plačilo: ${eur(r.skupaj)} €\\n\\n`;
+  (r.postavke || []).forEach(p => {
+    txt += `${p.kos}: ${eur(p.teza)} kg x ${eur(p.cenaNaKg)} €/kg = ${eur(p.skupnaCena)} €\\n`;
   });
-  txt += `\nSkupaj za plačilo: ${eur(r.skupaj)} €`;
-  return txt;
+  return txt.trimEnd();
 }
 
 // iOS varno kopiranje v odložišče
@@ -1505,24 +1531,44 @@ function fallbackKopiranje(besedilo) {
   document.body.removeChild(textArea);
 }
 
-// iOS varen izvoz TXT datoteke
-function izvoziVseRacuneTxt(){
+// Izvoz vseh računov za izbrani datum
+function odpriIzvozTxt(){
   if(shranjeniRacuni.length===0){ toast('Ni računov za izvoz.','danger'); return; }
-  let txt = shranjeniRacuni.map(r => oblikujRacunVTxt(r)).join(`\n\n\n`) + `\n`;
-  
-  const blob = new Blob(['\uFEFF' + txt], {type: 'text/plain;charset=utf-8'});
-
-  if (navigator.share && /iPhone|iPad|iPod/i.test(navigator.userAgent)) {
-    const file = new File([blob], "vsi_racuni_mesa.txt", {type: "text/plain"});
-    navigator.share({ files: [file] }).catch(() => {});
-  } else {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `vsi_racuni_mesa.txt`;
-    a.click();
+  const datumi=[...new Set(shranjeniRacuni.map(r=>r.datum).filter(Boolean))].sort().reverse();
+  const select=document.getElementById('izvozDatum');
+  select.innerHTML='';
+  datumi.forEach(d=>{
+    const option=document.createElement('option');
+    option.value=d; option.textContent=urediPrikazDatuma(d);
+    select.appendChild(option);
+  });
+  document.getElementById('modalIzvozTxt').classList.remove('hidden');
+  document.getElementById('modalIzvozTxt').classList.add('flex');
+}
+function zapriIzvozTxt(){
+  document.getElementById('modalIzvozTxt').classList.add('hidden');
+  document.getElementById('modalIzvozTxt').classList.remove('flex');
+}
+function izvoziVseRacuneTxt(){
+  const datum=document.getElementById('izvozDatum').value;
+  if(!datum){ toast('Izberi datum izvoza.','danger'); return; }
+  const racuni=shranjeniRacuni.filter(r=>r.datum===datum);
+  if(!racuni.length){ toast('Za izbrani datum ni računov.','danger'); return; }
+  const txt=`DATUM: ${urediPrikazDatuma(datum)}\n\n`+
+    racuni.map(r=>oblikujRacunVTxt(r)).join('\n\n')+'\n';
+  const blob=new Blob(['\uFEFF'+txt],{type:'text/plain;charset=utf-8'});
+  const filename=`racuni_mesa_${datum}.txt`;
+  zapriIzvozTxt();
+  if(navigator.share && /iPhone|iPad|iPod/i.test(navigator.userAgent)){
+    const file=new File([blob],filename,{type:'text/plain'});
+    navigator.share({files:[file]}).catch(()=>{});
+  }else{
+    const a=document.createElement('a');
+    const url=URL.createObjectURL(blob);
+    a.href=url; a.download=filename; a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
 }
-
 function odpriStatistiko(){ osveziFiltreDatumov(); izracunajInPrikaziStatistiko(); document.getElementById('modalStatistika').classList.remove('hidden'); document.getElementById('modalStatistika').classList.add('flex'); }
 function zapriStatistiko(){ document.getElementById('modalStatistika').classList.add('hidden'); document.getElementById('modalStatistika').classList.remove('flex'); }
 
