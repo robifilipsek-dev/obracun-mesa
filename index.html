@@ -612,13 +612,28 @@ function generirajSistemskeIkone() {
 }
 generirajSistemskeIkone();
 
-let cenik = JSON.parse(localStorage.getItem('mesnica_cenik')) || {
+function beriJSONVarno(kljuc, privzeto){
+  try { const surovo=localStorage.getItem(kljuc); return surovo===null ? privzeto : JSON.parse(surovo); }
+  catch(e){ console.warn(`Neveljavni lokalni podatki (${kljuc}); uporabljena bo privzeta vrednost.`,e); return privzeto; }
+}
+function lokalniDatumISO(d=new Date()){
+  const leto=d.getFullYear(), mesec=String(d.getMonth()+1).padStart(2,'0'), dan=String(d.getDate()).padStart(2,'0');
+  return `${leto}-${mesec}-${dan}`;
+}
+
+let cenik = beriJSONVarno('mesnica_cenik', null);
+if(!cenik || typeof cenik!=='object' || Array.isArray(cenik)) cenik=null;
+if(cenik){
+  cenik=Object.fromEntries(Object.entries(cenik).filter(([k,v])=>k.trim() && Number.isFinite(Number(v)) && Number(v)>=0).map(([k,v])=>[k,Number(v)]));
+}
+if(!cenik || Object.keys(cenik).length===0) cenik={
   "Kare":12, "Stegno":13, "Stegno s kostmi":12, "Pleče":10, "Vrat":10, "Rebra":8, "Flam":8, "Prsa":8, "Kosti":2, "Faširano":10
 };
-let stranke = JSON.parse(localStorage.getItem('mesnica_stranke') || 'null');
+let stranke = beriJSONVarno('mesnica_stranke', null);
 if(!Array.isArray(stranke)){
-  const _r = JSON.parse(localStorage.getItem('mesnica_racuni')) || [];
-  stranke = [...new Set(_r.map(r=>(r.priimek||'').trim()).filter(Boolean))];
+  const _r = beriJSONVarno('mesnica_racuni', []);
+  const _racuni = Array.isArray(_r) ? _r : [];
+  stranke = [...new Set(_racuni.map(r=>(r && r.priimek ? String(r.priimek) : '').trim()).filter(Boolean))];
   localStorage.setItem('mesnica_stranke', JSON.stringify(stranke));
 }
 const cene_govedine = [
@@ -649,7 +664,8 @@ let ceneAI = null;
 try{ ceneAI = JSON.parse(localStorage.getItem('mesnica_cene_ai') || 'null'); }catch(e){ ceneAI = null; }
 const GEMINI_MODEL = 'gemini-3.1-flash-lite';
 let trenutnePostavke = [];
-let shranjeniRacuni = JSON.parse(localStorage.getItem('mesnica_racuni')) || [];
+let shranjeniRacuni = beriJSONVarno('mesnica_racuni', []);
+if(!Array.isArray(shranjeniRacuni)) shranjeniRacuni=[];
 let idUrejevanja = null;
 let deferredPrompt = null;
 
@@ -698,9 +714,11 @@ function popraviInputLočilo(input) {
 }
 
 function pretvoriSTezo(vnos) {
-  if(!vnos) return NaN;
-  let s = String(vnos).trim().replace(',', '.');
-  return parseFloat(s);
+  if(vnos===null || vnos===undefined) return NaN;
+  const s=String(vnos).trim().replace(',', '.');
+  if(!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)) return NaN;
+  const n=Number(s);
+  return Number.isFinite(n) ? n : NaN;
 }
 
 // ===== IZBIRA NAČINA: Android = Govori (SpeechRecognition), iOS = snemalnik + Gemini =====
@@ -1138,7 +1156,7 @@ async function generirajCeneAI(){
   const btn=document.getElementById('btnGenerirajCene');
   btn.disabled=true; btn.textContent='⏳ Generiram oceno...';
   const imena=cene_govedine.map(r=>r[0]).join('; ');
-  const prompt=`Na podlagi svojega znanja oceni trenutne cene govejega mesa v Sloveniji (povprečne maloprodajne in kmečke cene, v €/kg). Današnji datum: ${new Date().toISOString().split('T')[0]}. Vrni SAMO JSON tabelo, brez dodatnega besedila in brez markdown ograj, v obliki [{"kos":"...","cena":"..."}]. Uporabi natanko ta imena kosov: ${imena}. Cena naj bo besedilo, npr. "13,00 € – 21,00 €" ali "okoli 12 €". Če cene ne veš, napiši "ni podatka". Številk ne izmišljaj.`;
+  const prompt=`Na podlagi svojega znanja oceni trenutne cene govejega mesa v Sloveniji (povprečne maloprodajne in kmečke cene, v €/kg). Današnji datum: ${lokalniDatumISO()}. Vrni SAMO JSON tabelo, brez dodatnega besedila in brez markdown ograj, v obliki [{"kos":"...","cena":"..."}]. Uporabi natanko ta imena kosov: ${imena}. Cena naj bo besedilo, npr. "13,00 € – 21,00 €" ali "okoli 12 €". Če cene ne veš, napiši "ni podatka". Številk ne izmišljaj.`;
   
   try{
     const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,{
@@ -1264,7 +1282,9 @@ function dodajPostavko(){
   const teza = pretvoriSTezo(document.getElementById('teza').value);
   if(!kos){ toast('Izberite kos mesa.','danger'); return; }
   if(isNaN(teza)||teza<=0){ toast('Vnesite veljavno težo.','danger'); return; }
-  const cenaNaKg = cenik[kos]; const skupnaCena = teza*cenaNaKg;
+  const cenaNaKg = Number(cenik[kos]);
+  if(!Number.isFinite(cenaNaKg) || cenaNaKg<0){ toast('Cena za izbrani kos ni veljavna.','danger'); return; }
+  const skupnaCena = teza*cenaNaKg;
   trenutnePostavke.push({kos,cenaNaKg,teza,skupnaCena});
   document.getElementById('teza').value=''; osveziTabeloPostavk();
 }
@@ -1282,7 +1302,7 @@ function osveziTabeloPostavk(){
     skupaj += p.skupnaCena;
     const tr=document.createElement('tr');
     tr.innerHTML = `
-      <td class="py-3 font-medium text-ink">${p.kos}</td>
+      <td class="py-3 font-medium text-ink">${esc(p.kos)}</td>
       <td class="py-3 text-right mono text-mute">${p.cenaNaKg.toFixed(2)}</td>
       <td class="py-3 text-right mono text-ink2">${p.teza.toFixed(2)}</td>
       <td class="py-3 text-right mono text-ink">${p.skupnaCena.toFixed(2)} €</td>
@@ -1305,9 +1325,10 @@ async function shraniRacun(){
   const fotke = [];
   try{
     for(const f of trenutneFotke){ await fotoShrani(f.id, f.data); fotke.push(f.id); }
-  }catch(e){ toast('Fotografij ni mogoče shraniti: '+e.message,'danger',6000); }
+  }catch(e){ toast('Fotografij ni mogoče shraniti: '+e.message,'danger',6000); return; }
   if(idUrejevanja){
     const idx = shranjeniRacuni.findIndex(r=>r.id===idUrejevanja);
+    if(idx===-1){ toast('Računa ni več v evidenci. Osveži seznam in poskusi znova.','danger',6000); return; }
     if(idx!==-1){
       (shranjeniRacuni[idx].fotke||[]).forEach(id=>{ if(!fotke.includes(id)) fotoBrisi(id).catch(()=>{}); });
       shranjeniRacuni[idx] = {...shranjeniRacuni[idx], priimek, datum, opombe, postavke:[...trenutnePostavke], skupaj:skupnaVrednost, fotke};
@@ -1326,7 +1347,7 @@ async function urediRacun(id){
   const racun = shranjeniRacuni.find(r=>r.id===id); if(!racun) return;
   idUrejevanja=id;
   document.getElementById('priimek').value = racun.priimek;
-  document.getElementById('datum').value = racun.datum || new Date().toISOString().split('T')[0];
+  document.getElementById('datum').value = racun.datum || lokalniDatumISO();
   document.getElementById('opombe').value = racun.opombe || '';
   trenutnePostavke = JSON.parse(JSON.stringify(racun.postavke));
   osveziTabeloPostavk();
@@ -1364,12 +1385,12 @@ function izbrisiRacun(id){
 function osveziFiltreDatumov(){
   const datumi=[...new Set(shranjeniRacuni.map(r=>r.datum).filter(Boolean))].sort().reverse();
   const filterSelect=document.getElementById('filterDatum'), statSelect=document.getElementById('statistikaDatum');
-  filterSelect.innerHTML='<option value="vsi">Vsi datumi</option>';
-  statSelect.innerHTML='<option value="vsi">Vse</option>';
-  datumi.forEach(d=>{ 
-    const l=urediPrikazDatuma(d); 
-    filterSelect.innerHTML+=`<option value="${d}">${l}</option>`; 
-    statSelect.innerHTML+=`<option value="${d}">${l}</option>`; 
+  filterSelect.replaceChildren(new Option('Vsi datumi','vsi'));
+  statSelect.replaceChildren(new Option('Vse','vsi'));
+  datumi.forEach(d=>{
+    const l=urediPrikazDatuma(d);
+    filterSelect.add(new Option(l,d));
+    statSelect.add(new Option(l,d));
   });
 }
 
@@ -1381,7 +1402,7 @@ function prikaziShranjeneRacune(){
   const izbranDatum=document.getElementById('filterDatum').value;
   
   const filtrirani = shranjeniRacuni.filter(r=>{
-    const ujemaBesedilo = r.priimek.toLowerCase().includes(iskanje) || (r.opombe||'').toLowerCase().includes(iskanje);
+    const ujemaBesedilo = String(r.priimek||'').toLowerCase().includes(iskanje) || String(r.opombe||'').toLowerCase().includes(iskanje);
     const ujemaDatum = izbranDatum==='vsi' || r.datum===izbranDatum;
     return ujemaBesedilo && ujemaDatum;
   });
@@ -1394,15 +1415,15 @@ function prikaziShranjeneRacune(){
   filtrirani.forEach(racun=>{
     const div=document.createElement('div');
     div.className="p-4 rounded-2xl bg-sub border border-line text-xs space-y-2.5 hover:border-line2 transition-colors";
-    const postavkeHtml = racun.postavke.map(p=>`<li class="flex justify-between text-mute py-0.5 border-b border-line last:border-0"><span>${p.kos} (${p.teza} kg)</span><span class="mono text-ink">${p.skupnaCena.toFixed(2)} €</span></li>`).join('');
+    const postavkeHtml = (Array.isArray(racun.postavke)?racun.postavke:[]).map(p=>`<li class="flex justify-between text-mute py-0.5 border-b border-line last:border-0"><span>${esc(p.kos||'')} (${Number(p.teza||0).toFixed(2)} kg)</span><span class="mono text-ink">${Number(p.skupnaCena||0).toFixed(2)} €</span></li>`).join('');
     div.innerHTML = `
       <div class="flex justify-between items-start">
         <div>
-          <strong class="text-sm font-semibold text-ink">${racun.priimek}</strong>
+          <strong class="text-sm font-semibold text-ink">${esc(racun.priimek||'')}</strong>
           <div class="text-[10px] text-mute">Datum: ${urediPrikazDatuma(racun.datum)}</div>
         </div>
         <div class="text-right">
-          <span class="text-lg text-ink mono">${racun.skupaj.toFixed(2)} €</span>
+          <span class="text-lg text-ink mono">${Number(racun.skupaj||0).toFixed(2)} €</span>
           <div class="flex gap-2 mt-1 justify-end text-[11px] font-semibold">
             <button onclick="kopirajRacunTxt(${racun.id})" title="Kopiraj" class="text-link hover:opacity-70 p-1 rounded-lg hover:bg-link/10">${uiIcon('copy','w-3.5 h-3.5')}</button>
             <button onclick="urediRacun(${racun.id})" title="Uredi" class="text-warn hover:opacity-70 p-1 rounded-lg hover:bg-warn/10">${uiIcon('edit','w-3.5 h-3.5')}</button>
@@ -1411,8 +1432,8 @@ function prikaziShranjeneRacune(){
         </div>
       </div>
       <ul class="px-3 py-1.5 rounded-xl bg-surface border border-line">${postavkeHtml}</ul>
-      ${racun.opombe ? `<p class="text-[11px] text-mute">${racun.opombe}</p>` : ''}
-      ${(racun.fotke && racun.fotke.length) ? `<div class="flex flex-wrap gap-2" data-fotke="${racun.fotke.join(',')}"></div>` : ''}`;
+      ${racun.opombe ? `<p class="text-[11px] text-mute">${esc(racun.opombe)}</p>` : ''}
+      ${(racun.fotke && racun.fotke.length) ? `<div class="flex flex-wrap gap-2" data-fotke="${esc(racun.fotke.join(','))}"></div>` : ''}`;
     seznam.appendChild(div);
   });
   naloziFotkeRacunov();
@@ -1425,14 +1446,22 @@ function prikaziCenikVNastavitvah(){
   const container=document.getElementById('seznamCenika'); container.innerHTML='';
   Object.keys(cenik).forEach(kos=>{
     const div=document.createElement('div');
-    div.className="flex items-center justify-between p-2 rounded-lg bg-sub border border-line text-xs";
-    div.innerHTML = `<span class="font-medium text-ink">${kos}</span>
-      <div class="flex items-center gap-1">
-        <input type="text" inputmode="decimal" value="${cenik[kos]}" onchange="posodobiCenoMesa('${kos}', this.value)" class="input w-16 py-1 text-right text-xs mono" oninput="popraviInputLočilo(this)" onkeypress="allowComma(event)">
-        <span class="text-faint">€/kg</span>
-        <button onclick="izbrisiKosMesa('${kos}')" title="Izbriši" class="text-accent hover:text-accent2 ml-1 p-1">${uiIcon('trash','w-3.5 h-3.5')}</button>
-      </div>`;
-    container.appendChild(div);
+    div.className='flex items-center justify-between p-2 rounded-lg bg-sub border border-line text-xs';
+    const naziv=document.createElement('span');
+    naziv.className='font-medium text-ink'; naziv.textContent=kos;
+    const controls=document.createElement('div');
+    controls.className='flex items-center gap-1';
+    const input=document.createElement('input');
+    input.type='text'; input.inputMode='decimal'; input.value=String(cenik[kos]);
+    input.className='input w-16 py-1 text-right text-xs mono';
+    input.addEventListener('input',()=>popraviInputLočilo(input));
+    input.addEventListener('keypress',allowComma);
+    input.addEventListener('change',()=>posodobiCenoMesa(kos,input.value));
+    const enota=document.createElement('span'); enota.className='text-faint'; enota.textContent='€/kg';
+    const gumb=document.createElement('button'); gumb.type='button'; gumb.title='Izbriši';
+    gumb.className='text-accent hover:text-accent2 ml-1 p-1'; gumb.innerHTML=uiIcon('trash','w-3.5 h-3.5');
+    gumb.addEventListener('click',()=>izbrisiKosMesa(kos));
+    controls.append(input,enota,gumb); div.append(naziv,controls); container.appendChild(div);
   });
 }
 
@@ -1448,7 +1477,7 @@ function izbrisiKosMesa(kos){
 function dodajNovKosMesa(){
   const ime=document.getElementById('novKosIme').value.trim();
   const cena=pretvoriSTezo(document.getElementById('novKosCena').value);
-  if(!ime || isNaN(cena)){ toast('Vnesite pravilno ime in ceno.','danger'); return; }
+  if(!ime || !Number.isFinite(cena) || cena<0){ toast('Vnesite pravilno ime in nenegativno ceno.','danger'); return; }
   cenik[ime]=cena; shraniCenikVShrambo();
   document.getElementById('novKosIme').value=''; document.getElementById('novKosCena').value='';
   prikaziCenikVNastavitvah(); toast(`Kos "${ime}" dodan.`);
@@ -1482,9 +1511,12 @@ function importPodatki(e){
   reader.onload = async (evt)=>{
     try{
       const d = JSON.parse(evt.target.result);
-      if(d.cenik && d.racuni){
-        if(d.fotke){ for(const fid in d.fotke){ try{ await fotoShrani(fid, d.fotke[fid]); }catch(e){} } }
-        cenik=d.cenik; shranjeniRacuni=d.racuni; if(Array.isArray(d.stranke)) localStorage.setItem('mesnica_stranke', JSON.stringify(d.stranke)); shraniCenikVShrambo(); localStorage.setItem('mesnica_racuni', JSON.stringify(shranjeniRacuni)); location.reload(); }
+      const veljavenCenik=d && d.cenik && typeof d.cenik==='object' && !Array.isArray(d.cenik) && Object.values(d.cenik).every(v=>Number.isFinite(Number(v)) && Number(v)>=0);
+      const veljavniRacuni=d && Array.isArray(d.racuni) && d.racuni.every(r=>r && typeof r==='object' && Number.isFinite(Number(r.id)) && typeof r.priimek==='string' && /^\d{4}-\d{2}-\d{2}$/.test(r.datum) && Array.isArray(r.postavke) && r.postavke.every(p=>p && typeof p.kos==='string' && Number.isFinite(Number(p.teza)) && Number(p.teza)>0 && Number.isFinite(Number(p.cenaNaKg)) && Number(p.cenaNaKg)>=0 && Number.isFinite(Number(p.skupnaCena)) && Number(p.skupnaCena)>=0) && (r.skupaj===undefined || Number.isFinite(Number(r.skupaj))));
+      if(veljavenCenik && veljavniRacuni){
+        if(d.fotke && typeof d.fotke==='object'){ for(const fid in d.fotke){ try{ await fotoShrani(fid, d.fotke[fid]); }catch(e){} } }
+        cenik=d.cenik; shranjeniRacuni=d.racuni; if(Array.isArray(d.stranke)) localStorage.setItem('mesnica_stranke', JSON.stringify(d.stranke)); shraniCenikVShrambo(); localStorage.setItem('mesnica_racuni', JSON.stringify(shranjeniRacuni)); location.reload();
+      } else { toast('Datoteka nima veljavne strukture.','danger'); }
     }catch(err){ toast('Datoteka ni veljavna.','danger'); }
   };
   reader.readAsText(file);
@@ -1492,10 +1524,10 @@ function importPodatki(e){
 
 function oblikujRacunVTxt(r){
   const eur = n => Number(n || 0).toFixed(2).replace('.', ',');
-  let txt = `Stranka: ${r.priimek || ''}\\n`;
-  txt += `Skupaj za plačilo: ${eur(r.skupaj)} €\\n\\n`;
+  let txt = `Stranka: ${r.priimek || ''}\n`;
+  txt += `Skupaj za plačilo: ${eur(r.skupaj)} €\n\n`;
   (r.postavke || []).forEach(p => {
-    txt += `${p.kos}: ${eur(p.teza)} kg x ${eur(p.cenaNaKg)} €/kg = ${eur(p.skupnaCena)} €\\n`;
+    txt += `${p.kos}: ${eur(p.teza)} kg x ${eur(p.cenaNaKg)} €/kg = ${eur(p.skupnaCena)} €\n`;
   });
   return txt.trimEnd();
 }
@@ -1523,8 +1555,9 @@ function fallbackKopiranje(besedilo) {
   textArea.focus();
   textArea.select();
   try {
-    document.execCommand('copy');
-    toast('Kopirano v odložišče!');
+    const uspelo=document.execCommand('copy');
+    if(uspelo) toast('Kopirano v odložišče!');
+    else toast('Kopiranje ni uspelo.','danger');
   } catch (err) {
     toast('Kopiranje ni uspelo.', 'danger');
   }
@@ -1577,17 +1610,18 @@ function izracunajInPrikaziStatistiko(){
   const zbirnik={}; let skupnaT=0, skupnaV=0;
   shranjeniRacuni.forEach(r=>{
     if(d==='vsi' || r.datum===d){
-      r.postavke.forEach(p=>{
-        if(!zbirnik[p.kos]) zbirnik[p.kos]={teza:0,vrednost:0};
-        zbirnik[p.kos].teza+=p.teza; zbirnik[p.kos].vrednost+=p.skupnaCena;
-        skupnaT+=p.teza; skupnaV+=p.skupnaCena;
+      (Array.isArray(r.postavke)?r.postavke:[]).forEach(p=>{
+        const kos=String(p.kos||''); const teza=Number(p.teza)||0; const vrednost=Number(p.skupnaCena)||0;
+        if(!zbirnik[kos]) zbirnik[kos]={teza:0,vrednost:0};
+        zbirnik[kos].teza+=teza; zbirnik[kos].vrednost+=vrednost;
+        skupnaT+=teza; skupnaV+=vrednost;
       });
     }
   });
   const tbody=document.getElementById('tabelaStatistike'); tbody.innerHTML='';
   Object.keys(zbirnik).sort((a,b)=>zbirnik[b].teza-zbirnik[a].teza).forEach(k=>{
     const tr=document.createElement('tr');
-    tr.innerHTML = `<td class="p-2.5 font-medium text-ink">${k}</td><td class="p-2.5 text-right mono text-ink2">${zbirnik[k].teza.toFixed(2)} kg</td><td class="p-2.5 text-right mono text-ink">${zbirnik[k].vrednost.toFixed(2)} €</td>`;
+    tr.innerHTML = `<td class="p-2.5 font-medium text-ink">${esc(k)}</td><td class="p-2.5 text-right mono text-ink2">${zbirnik[k].teza.toFixed(2)} kg</td><td class="p-2.5 text-right mono text-ink">${zbirnik[k].vrednost.toFixed(2)} €</td>`;
     tbody.appendChild(tr);
   });
   document.getElementById('statSkupnaTeza').textContent = `${skupnaT.toFixed(2)} kg`;
@@ -1596,7 +1630,7 @@ function izracunajInPrikaziStatistiko(){
 }
 
 window.onload = () => {
-  document.getElementById('datum').value = new Date().toISOString().split('T')[0];
+  document.getElementById('datum').value = lokalniDatumISO();
   napolniIzbiroMesa(); osveziFiltreDatumov(); prikaziShranjeneRacune(); osveziDatalist();
 };
 </script>
